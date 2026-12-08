@@ -8,8 +8,11 @@ export type Ev = {
 export type Run = {
   dir: string
   name: string
-  agent: 'agy' | 'claude' | 'cursor' | 'opencode' | 'unknown'
+  agent: 'agy' | 'claude' | 'codex' | 'cursor' | 'opencode' | 'unknown'
+  // the delegate's name as its result file gives it, for the relays with no parser of their own
+  tool: string
   model: string
+  title: string
   startedAt: number
   finishedAt: number
   updatedAt: number
@@ -18,6 +21,7 @@ export type Run = {
   touched: number | null
   tools: number
   cost: number
+  tokens: number
   note: string
   turns: number
   lastTurn: number

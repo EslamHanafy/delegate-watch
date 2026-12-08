@@ -4,10 +4,10 @@ A live pane for [Claude Code](https://claude.com/claude-code) that shows what yo
 agents are doing **while they work**, instead of leaving you blind until they finish.
 
 It watches runs started by relay-style delegate scripts for **agy** (Google Antigravity),
-**Claude Code** (`claude -p`), **cursor-agent** and **opencode**, and works in both the terminal CLI and the desktop app.
+**Claude Code** (`claude -p`), **Codex** (`codex exec`), **cursor-agent** and **opencode**, and works in both the terminal CLI and the desktop app.
 
 It is built around the run folders written by the [delegate-skills](https://github.com/amElnagdy/delegate-skills)
-relay scripts (`/agy-delegate`, `/claude-delegate`, `/cursor-delegate`, `/opencode-delegate`). Install those skills to get runs
+relay scripts (`/agy-delegate`, `/claude-delegate`, `/codex-delegate`, `/cursor-delegate`, `/opencode-delegate`). Install those skills to get runs
 to watch; this plugin only reads what they write.
 
 ## What you see
@@ -15,7 +15,8 @@ to watch; this plugin only reads what they write.
 ![The delegate-watch pane showing a running agent](docs/screenshots/Screenshot.png)
 
 - A chip per recent run (● running, ✓ done, ✗ failed), newest first.
-- A status card: agent badge, model, elapsed time, tool calls or model turns, files edited, cost.
+- A status card: agent badge, the model doing the work, the session title, elapsed time, tool calls or
+  model turns, files edited, and cost (tokens for Codex).
 - A tool-mix bar and a 30-minute activity strip.
 - A timeline of every event: clock time, time since the run started `(01:38)`, a typed badge
   (READ, EDIT, SHELL, GREP, TURN, THINK...), and the file or command (folder dimmed, name bold).
@@ -27,6 +28,7 @@ to watch; this plugin only reads what they write.
 | Agent | Source | What is shown |
 | --- | --- | --- |
 | Claude Code | `events.jsonl` (stream-json) | every tool call, message, visible thought, failed tool result, and the run's cost |
+| Codex | `events.jsonl`, codex's session log, `ps` | every command, file edit, MCP call, web search, image view, subagent (with its model), message and thought summary, the commands running now, and total tokens |
 | cursor-agent | `events.jsonl` (stream-json) | every tool call, message and thought |
 | opencode | `events.jsonl` | every tool call, message, error, and cost |
 | agy | `agy.log`, `stderr.txt`, `git`, `ps` | model turns, files it edited since start, idle/blocked state, commands running under agy |
@@ -35,6 +37,22 @@ agy writes no event stream, so for agy the pane infers progress from the outside
 `streamGenerateContent` request in its log is a model turn, files changed in the working tree since
 the run started are its edits, and `ps` shows what it is waiting on. It cannot show agy's tool calls
 or reasoning.
+
+Codex's relay events carry no times, so the rows are read from codex's own session log
+(`$CODEX_HOME/sessions`, `~/.codex` by default), where each item has its start time. A command appears
+in the timeline when it finishes; until then it is listed under the status card. Without the log, rows
+come from `events.jsonl` and are stamped with the time they were read. Codex reports no dollar cost,
+and its token total includes cached input and, for a resumed session, earlier runs.
+
+### Model and title
+
+| Agent | Model | Title |
+| --- | --- | --- |
+| Claude Code, cursor-agent | the log's opening line | first line of the brief |
+| Codex | codex's session log | first line of the brief |
+| opencode | opencode's session database | the session's title there |
+| agy | `agy.log` | agy's conversation title when it has one, else the brief |
+| other relays | a `model` field in the log, else `result.json` | first line of the brief |
 
 ## Install
 
@@ -99,7 +117,7 @@ Changes apply on the next `/reload-plugins` (or new session).
 
 ### What counts as a run
 
-Any folder under a watched path that contains `events.jsonl` (Claude Code, cursor-agent, opencode) or `agy.log`
+Any folder under a watched path that contains `events.jsonl` (Claude Code, Codex, cursor-agent, opencode) or `agy.log`
 (agy). The pane also reads `result.json`, `final.txt`, `brief.txt` and `stderr.txt` in that folder
 when present. If your delegate scripts write somewhere else, point `watchPaths` at it. Start Claude
 Code in the project whose delegates you want to watch, so relative paths resolve there.
@@ -113,8 +131,9 @@ run.
 
 ## Safety and privacy
 
-Everything is local. It reads log files and runs `find`, `tail`, `head`, `stat`, `git ls-files`,
-`pgrep` and `ps`. It makes no network requests and sends nothing anywhere. The only thing it stores
+Everything is local. It reads log files and runs `find`, `tail`, `head`, `grep`, `stat`, `sqlite3`,
+`git ls-files`, `pgrep` and `ps`. Besides the run folders it reads, without writing, codex's session
+logs and the opencode and agy session databases (for the model and title of the runs shown). It makes no network requests and sends nothing anywhere. The only thing it stores
 is the pause flag. The pane shows your delegates' output, which can contain code, paths and prompts,
 so treat screenshots accordingly. As with any plugin, read the code before installing; it is
 `delegate-watch/hooks/`.

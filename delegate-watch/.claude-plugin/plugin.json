@@ -1,7 +1,7 @@
 {
   "name": "delegate-watch",
-  "version": "0.5.9",
-  "description": "Live pane that watches agy, Claude Code, cursor-agent and opencode delegate runs while they work",
+  "version": "0.6.0",
+  "description": "Live pane that watches agy, Claude Code, Codex, cursor-agent and opencode delegate runs while they work",
   "types": "./types/index.d.ts",
   "author": {
     "name": "Eslam Hanafy"
@@ -11,6 +11,7 @@
     "delegate",
     "agy",
     "claude",
+    "codex",
     "cursor",
     "opencode",
     "monitor",

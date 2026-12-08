@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { agentOf, blockedOf, childrenOf, expandCap, fitRows, fitText, topLines, weightOf, parseAgyLines, parseLines, parseStat, editsSince } from './summarize'
+import { agentOf, blockedOf, childrenOf, expandCap, fitRows, fitText, topLines, weightOf, parseAgyLines, parseLines, parseStat, editsSince, chunksOf, compact } from './summarize'
 
 test('opencode events become tool and say rows', () => {
   const out: any[] = []
@@ -16,7 +16,7 @@ test('opencode events become tool and say rows', () => {
   )
   expect(out.map(x => x.kind)).toEqual(['say', 'tool'])
   expect(`${out[1].tag} ${out[1].text}`).toBe('read /a/b.cs')
-  expect(totals).toEqual({ tools: 1, cost: 0.5, turns: 0, lastTurn: 0, think: '' })
+  expect(totals).toEqual({ tools: 1, cost: 0.5, turns: 0, lastTurn: 0, think: '', at: 6 })
 })
 
 test('file edits are those touched since the run started', () => {
@@ -100,7 +100,7 @@ test('auto rows fill the lines left under the top views and ignore folded prose 
 })
 
 test('top views height grows with the run frame', () => {
-  const base = { hasRuns: true, hasRun: false, isDone: true, isAgy: false, hasBlocked: false, activeProcs: 0, helperProcs: 0, hasNote: false, mixTags: 0, hasSpark: false }
+  const base = { hasRuns: true, hasRun: false, isDone: true, isAgy: false, hasBlocked: false, activeProcs: 0, helperProcs: 0, hasNote: false, identLines: 0, mixTags: 0, hasSpark: false }
   const noRun = topLines(base)
   const withRun = topLines({ ...base, hasRun: true, mixTags: 5, hasSpark: true })
   expect(withRun).toBeGreaterThan(noRun + 10)
@@ -144,4 +144,38 @@ test('Claude Code stream-json: detected, tool calls, thoughts, errors and cost',
   expect(out.every(x => x.t === 1234)).toBe(true)
   expect(totals.tools).toBe(2)
   expect(totals.cost).toBe(0.25)
+})
+
+test('new bytes are read in pieces the host does not cut, keeping the newest', () => {
+  expect(chunksOf(10, 10, 100, 4)).toEqual({ skipped: false, chunks: [] })
+  expect(chunksOf(0, 10, 100, 4)).toEqual({ skipped: false, chunks: [[0, 4], [4, 4], [8, 2]] })
+  expect(chunksOf(2, 20, 6, 4)).toEqual({ skipped: true, chunks: [[14, 4], [18, 2]] })
+})
+
+test('token counts are shortened', () => {
+  expect([compact(950), compact(27_265), compact(3_021_806)]).toEqual(['950', '27k', '3.0M'])
+})
+
+test('rows take the time the log states: ISO text, or the line before when a line has none', () => {
+  const out: any[] = []
+  const totals = { tools: 0, cost: 0, turns: 0, lastTurn: 0, think: '' }
+  parseLines(
+    [
+      '{"type":"assistant","timestamp":"2026-11-03T13:10:07.656Z","message":{"content":[{"type":"text","text":"a"}]}}',
+      '{"type":"assistant","message":{"content":[{"type":"text","text":"b"}]}}',
+    ],
+    out,
+    totals,
+    999,
+  )
+  expect(out.map(x => x.t)).toEqual([Date.parse('2026-11-03T13:10:07.656Z'), Date.parse('2026-11-03T13:10:07.656Z')])
+})
+
+test('edited paths stay whole when no root is stripped', () => {
+  expect(editsSince(null, parseStat('200 backend/a.cs\n'), 0, '').map(x => x.text)).toEqual(['backend/a.cs'])
+})
+
+test('codex long-lived processes are listed as helpers', () => {
+  const ps = ['10', '@@', ' 10 1 05:00 codex exec', ' 11 10 04:00 /x/bin/node_repl --require-browser-access', ' 12 10 04:00 /x/bin/codex-code-mode-host --listen y', ''].join('\n')
+  expect(childrenOf(ps).map(x => x.isHelper)).toEqual([true, true])
 })

@@ -9,7 +9,7 @@ const clip = (text: string): string => {
 }
 
 // messages keep their full text (bounded) so the pane can expand them; the row itself truncates
-const clipLong = (text: string): string => {
+export const clipLong = (text: string): string => {
   const one = text.replace(/\s+/g, ' ').trim()
   return one.length > 2000 ? `${one.slice(0, 1999)}…` : one
 }
@@ -22,16 +22,16 @@ const detailOf = (input: unknown): string => {
 }
 
 // `names` maps a Claude tool_use id to its tool name, so a failed tool_result can name the tool; created on first use
-export type Totals = { tools: number; cost: number; turns: number; lastTurn: number; think: string; names?: Record<string, string> }
+export type Totals = { tools: number; cost: number; turns: number; lastTurn: number; think: string; tokens?: number; at?: number; names?: Record<string, string> }
 
-const shorten = (p: string): string => {
+export const shorten = (p: string): string => {
   const rel = p.replace(/^\/Users\/[^/]+\/(?:[^/]+\/)*?(?=(?:lib|test|src|backend|frontend|docs|app|packages|assets|scripts|tests)\/)/, '')
   if (rel !== p) return rel
   const parts = p.split('/')
   return parts.length > 4 ? `…/${parts.slice(-3).join('/')}` : p
 }
 
-const firstLine = (text: string): string => clip((text.split('\n')[0] ?? '').trim())
+export const firstLine = (text: string): string => clip((text.split('\n')[0] ?? '').trim())
 
 // one Claude Code stream-json `assistant` message: every text, non-empty thought and tool call becomes a row
 const parseClaudeAssistant = (content: any[], t: number, out: Ev[], totals: Totals): void => {
@@ -57,7 +57,8 @@ const parseClaudeUser = (content: any[], t: number, out: Ev[], totals: Totals): 
   }
 }
 
-// `fallbackT` stamps events whose log line carries no time (Claude Code stream-json has none): the caller passes the read time
+// Claude Code writes ISO text, cursor and opencode milliseconds. A line with neither takes the time of the last line that
+// had one, and `fallbackT` (the read time) only before any did
 export const parseLines = (lines: string[], out: Ev[], totals: Totals, fallbackT = 0): void => {
   for (const raw of lines) {
     if (!raw.startsWith('{')) continue
@@ -67,7 +68,10 @@ export const parseLines = (lines: string[], out: Ev[], totals: Totals, fallbackT
     } catch {
       continue
     }
-    const t = Number(ev.timestamp_ms ?? ev.timestamp ?? 0) || fallbackT
+    const stamp = ev.timestamp_ms ?? ev.timestamp
+    const stated = (typeof stamp === 'string' ? Date.parse(stamp) : Number(stamp)) || 0
+    if (stated) totals.at = stated
+    const t = stated || totals.at || fallbackT
     if (ev.type === 'step_finish' && typeof ev.part?.cost === 'number') {
       totals.cost += ev.part.cost
     } else if (ev.type === 'tool_use' && ev.part) {
@@ -107,6 +111,7 @@ export const parseLines = (lines: string[], out: Ev[], totals: Totals, fallbackT
 
 export const agentOf = (names: string[], head: string): Run['agent'] => {
   if (names.includes('agy.log')) return 'agy'
+  if (head.startsWith('{"type":"thread.started"')) return 'codex'
   // Claude Code's stream opens with hook events or its init line; both are checked before cursor's `session_id`
   if (head.includes('"claude_code_version"') || head.includes('"hook_event"')) return 'claude'
   if (head.includes('"session_id"')) return 'cursor'
@@ -143,6 +148,17 @@ export const beatLabel = (b: Beat, now: number): BeatLabel => {
 
 export const clock = (ms: number): string => (ms > 0 ? new Date(ms).toTimeString().slice(0, 8) : '        ')
 
+// which `[from, length]` byte pieces to read to catch up with a log: pieces the host does not truncate, and at most
+// the newest `max` bytes (`skipped` says older ones were left out, so the first line read is partial)
+export const chunksOf = (offset: number, size: number, max: number, chunk: number): { skipped: boolean; chunks: [number, number][] } => {
+  const start = Math.max(offset, size - max)
+  const chunks: [number, number][] = []
+  for (let at = start; at < size; at += chunk) chunks.push([at, Math.min(chunk, size - at)])
+  return { skipped: start > offset, chunks }
+}
+
+export const compact = (n: number): string => (n < 1000 ? String(n) : n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`)
+
 export type Snap = Map<string, string>
 
 // `mtime path` lines (seconds since the epoch) of the files git reports modified or untracked
@@ -159,7 +175,7 @@ export const editsSince = (prev: Snap | null, next: Snap, since: number, root: s
   const out: Ev[] = []
   for (const [p, m] of next) {
     const t = Number(m) * 1000
-    if (t >= since && prev?.get(p) !== m) out.push({ t, kind: 'file', tag: 'edit', text: p.startsWith(root) ? p.slice(root.length + 1) : p })
+    if (t >= since && prev?.get(p) !== m) out.push({ t, kind: 'file', tag: 'edit', text: root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p })
   }
   return out.sort((a, b) => a.t - b.t)
 }
@@ -190,7 +206,7 @@ export const blockedOf = (stderr: string): string => {
 
 export type Proc = { age: string; cmd: string; isHelper: boolean }
 
-const HELPER = /(mcp-server|language[-_]server|analysis[_-]server|VBCSCompiler|dartaotruntime|kotlin-daemon|gradle.*daemon|nodeReuse)/i
+const HELPER = /(mcp-server|language[-_]server|analysis[_-]server|VBCSCompiler|dartaotruntime|node_repl|codex-code-mode-host|kotlin-daemon|gradle.*daemon|nodeReuse)/i
 const SHELL = /^(?:\S*\/)?(?:bash|sh|zsh|dash)(?=\s|$)/
 const PREAMBLE = [
   /^source\s+\S+(?:\s+2>\/dev\/null)?(?:\s*\|\|\s*true)?\s*&&\s*/,
@@ -291,7 +307,7 @@ export const mixOf = (evs: Ev[]): [string, number][] => {
 
 const TINT: Record<string, string> = {
   read: 'cyan', grep: '#60a5fa', glob: '#a78bfa', ls: '#38bdf8', edit: 'yellow', write: 'yellow', patch: 'yellow', apply_patch: 'yellow',
-  shell: '#fb923c', bash: '#fb923c', turn: '#60a5fa', think: 'gray', say: 'green', await: 'gray',
+  shell: '#fb923c', bash: '#fb923c', search: '#a78bfa', view: 'cyan', mcp: '#f472b6', agent: '#34d399', turn: '#60a5fa', think: 'gray', say: 'green', await: 'gray',
 }
 export const tintOf = (tag: string): string => TINT[tag.toLowerCase()] ?? 'white'
 
@@ -307,6 +323,7 @@ export type Layout = {
   activeProcs: number
   helperProcs: number
   hasNote: boolean
+  identLines: number
   mixTags: number
   hasSpark: boolean
 }
@@ -318,8 +335,9 @@ export const topLines = (l: Layout): number => {
   parts.push(1)
   if (l.hasRun) {
     const inner: number[] = [1, 4]
+    if (l.identLines > 0) inner.push(l.identLines)
     if (!l.isDone && l.isAgy) inner.push(1 + (l.hasBlocked ? 1 : 0) + Math.max(l.activeProcs, l.hasBlocked || l.activeProcs > 0 ? 0 : 1) + l.helperProcs)
-    if (!l.isDone && !l.isAgy) inner.push(1)
+    if (!l.isDone && !l.isAgy) inner.push(1 + l.activeProcs + l.helperProcs)
     if (l.hasNote) inner.push(1)
     if (l.mixTags > 0) inner.push(1 + (l.mixTags > 4 ? 2 : 1))
     if (l.hasSpark) inner.push(1)
